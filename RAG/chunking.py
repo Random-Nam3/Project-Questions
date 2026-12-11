@@ -40,18 +40,21 @@ def upload_project(project_name):
 def create_chunks(file_path, project_name): 
     chunks = []
     chunk_index = 0
-    if file_path.endswith(".pdf") or file_path.endswith(".png") or file_path.endswith(".jpg") or file_path.endswith(".jpeg"):
-        return
     with open(file_path, "r") as f:
+        if f.encoding != "utf-8":
+            return
         text = ""
+        offset = 0
         while len(f.readlines()) > 0:
             line = f.readline()
+            offset += len(line.split())
             if len(text.split()) > CHUNK_SIZE:
                 chunks.append({
                     "page_content": text,
                     "metadata": {
                         "source": file_path,
                         "chunk_index": chunk_index,
+                        "offset" : offset,
                         "project_name": project_name
                     }
                 })
@@ -61,5 +64,5 @@ def create_chunks(file_path, project_name):
                 text += line
     return chunks
     
-        
+def vectrize_chunk(chunk):
 
