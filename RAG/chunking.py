@@ -76,9 +76,8 @@ def create_chunks(file_path, project_name):
         return []
     return chunks
     
-def read_chunks(metadata_queue):
-    for metadata in metadata_queue:
-        with open(metadata["source"], "r") as f:
-            f.seek(metadata["offset"])
-            chunk = f.read(metadata["size"])
-            yield chunk
+def read_chunk(metadata):
+    with open(metadata["source"], "r") as f:
+        f.seek(metadata["offset"])
+        chunk = f.read(metadata["size"])
+        return chunk
