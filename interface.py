@@ -10,7 +10,9 @@ SYSTEM_PROMPT = "You are an assistant answering questions about a user's project
 
 def runQuery(query) -> str:
     embedded_query = vectorizer.encode(query)
-    relevant_chunks = vectorDB.get_similar_chunks(embedded_query, top_k=5)
+    project, project_path = vectorDB.select_project(embedded_query)
+    print("Project: " + project + " Path: " + project_path)
+    relevant_chunks = vectorDB.select_project_chunks(embedded_query, project_path)
     context = ""
     for chunk in relevant_chunks:
         context += str(chunk[1])+chunking.read_chunk(chunk[1]) + "\n"

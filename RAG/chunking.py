@@ -2,6 +2,7 @@ from os import path
 import os
 from dotenv import load_dotenv
 from RAG import vectorDB
+from RAG import vectorizer
 
 load_dotenv()
 
@@ -10,13 +11,25 @@ CHUNK_OVERLAP = 25
 
 #Doesn't currently account for file changes
 def run_discovery_update():
-    print("this has run")
     projects = discover_projects()
     for project in projects:
         upload_project(project)
     
+def get_project_readme(project_name):
+    path = os.path.expanduser(os.getenv("PROJECT_DIR")+project_name+"/")
+    print(path)
+    if not os.path.exists(path) or not os.path.isdir(path):
+        return ""
+    files = os.listdir(path)
+    readmes = [f for f in files if f.startswith("README")]
+    if len(readmes) == 0:
+        return ""
+    with open(path + readmes[0], "r") as f:
+        content = f.read()
+        print(content)
+        return content
+
 def discover_projects():
-    print(os.listdir(os.path.expanduser(os.getenv("PROJECT_DIR"))))
     projects = [directory for directory in os.listdir(os.path.expanduser(os.getenv("PROJECT_DIR")))]
     current_projects = vectorDB.get_project_names()
 
@@ -24,6 +37,12 @@ def discover_projects():
 
 def upload_project(project_name):
     print("Project " + project_name + " has not been added yet")
+    readme_content = get_project_readme(project_name)
+    if readme_content == "":
+        print("No README found for project " + project_name)
+        return
+    vectorDB.add_project_readme(project_name, readme_content)
+
     file_paths = []
     queue = [path.join(os.getenv("PROJECT_DIR"), project_name)]
     while len(queue) > 0:
@@ -37,7 +56,8 @@ def upload_project(project_name):
     for file_path in file_paths:
         chunks = create_chunks(file_path, project_name)
         for chunk in chunks:
-            vectorDB.add_chunk(chunk)
+            embedded_chunk = {"embedding": vectorizer.encode(str(chunk)), "metadata": chunk["metadata"]}
+            vectorDB.add_embedding(embedded_chunk, os.path.expanduser(os.path.join(os.getenv("PROJECTDB_DIRECTORY"), project_name, os.getenv("VECTORDB_PATH"))))
     print("Project " + project_name + " has been added")
 
 
