@@ -11,4 +11,4 @@ done
 PROJECT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
 
 cd "$PROJECT_DIR"
-exec python3 interface.py "$@"
+exec "$PROJECT_DIR/.venv/bin/python" interface.py "$@"

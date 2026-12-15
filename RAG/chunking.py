@@ -17,7 +17,6 @@ def run_discovery_update():
     
 def get_project_readme(project_name):
     path = os.path.expanduser(os.getenv("PROJECT_DIR")+project_name+"/")
-    print(path)
     if not os.path.exists(path) or not os.path.isdir(path):
         return ""
     files = os.listdir(path)
@@ -26,7 +25,6 @@ def get_project_readme(project_name):
         return ""
     with open(path + readmes[0], "r") as f:
         content = f.read()
-        print(content)
         return content
 
 def discover_projects():
@@ -47,9 +45,9 @@ def upload_project(project_name):
     queue = [path.join(os.getenv("PROJECT_DIR"), project_name)]
     while len(queue) > 0:
         current_path = os.path.expanduser(queue.pop(0))
-        if path.isfile(current_path) and not ("node_modules" in current_path or ".git" in current_path or "__pycache__" in current_path):
+        if path.isfile(current_path) and not ("node_modules" in current_path or ".git" in current_path or "__pycache__" in current_path or ".venv" in current_path):
             file_paths.append(current_path)
-        elif path.isdir(current_path) and not ("node_modules" in current_path or ".git" in current_path or "__pycache__" in current_path):
+        elif path.isdir(current_path) and not ("node_modules" in current_path or ".git" in current_path or "__pycache__" in current_path or ".venv" in current_path):
             for item in os.listdir(current_path):
                 queue.append(path.join(current_path, item))
     

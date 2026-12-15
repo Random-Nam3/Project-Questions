@@ -1,6 +1,7 @@
 from dotenv import load_dotenv
 import os
 import json
+import shutil
 from RAG import vectorizer
 
 load_dotenv()
@@ -10,7 +11,10 @@ load_dotenv()
 
 
 def get_project_names() -> list[str]:
-    return [name for name in os.listdir(os.path.expanduser(os.getenv("PROJECTDB_DIRECTORY")))]
+    projects_dir = os.path.expanduser(os.getenv("PROJECTDB_DIRECTORY"))
+    if not os.path.exists(projects_dir):
+        return []
+    return [name for name in os.listdir(projects_dir)]
 
 def get_similar_chunks(query_embedding,db_path:str,top_k=5) -> dict:
     with open(db_path,"r") as f:
@@ -20,7 +24,6 @@ def get_similar_chunks(query_embedding,db_path:str,top_k=5) -> dict:
             similarity = vectorizer.compute_cosine_similarity(query_embedding,line_data["embedding"])
             chunks.append((similarity,line_data["metadata"]))
         chunks.sort(key=lambda x: x[0], reverse=True)
-        print(chunks)
         return chunks[:top_k]
 
 def add_project_readme(project_name, readme_content) -> None:
@@ -39,8 +42,36 @@ def select_project_chunks(query_embedding, projectdb_path) -> list[tuple[float,d
 
 def add_embedding(embedding, path) -> None:
     parent = os.path.dirname(path)
-    if not os.path.exists(parent):
+    if parent and not os.path.exists(parent):
         os.makedirs(parent)
     with open(path, "a") as f:
         json.dump(embedding, f)
         f.write("\n")
+
+
+def delete_all_databases() -> None:
+    projects_dir = os.path.expanduser(os.getenv("PROJECTDB_DIRECTORY"))
+    summary_db = os.path.expanduser(os.getenv("PROJECT_SUMMARY_DB"))
+    deleted = []
+
+    if os.path.exists(projects_dir):
+        for entry in os.listdir(projects_dir):
+            entry_path = os.path.join(projects_dir, entry)
+            if os.path.isdir(entry_path):
+                shutil.rmtree(entry_path)
+            else:
+                os.remove(entry_path)
+            deleted.append(entry_path)
+    else:
+        os.makedirs(projects_dir, exist_ok=True)
+
+    if os.path.exists(summary_db):
+        os.remove(summary_db)
+        deleted.append(summary_db)
+
+    if deleted:
+        print("Deleted vector databases:")
+        for p in deleted:
+            print(f"  - {p}")
+    else:
+        print("No vector databases found to delete.")

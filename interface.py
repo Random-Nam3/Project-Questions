@@ -1,3 +1,4 @@
+import argparse
 from RAG import vectorDB
 from RAG import chunking
 from RAG import vectorizer
@@ -23,7 +24,6 @@ def get_llm():
 def runQuery(query) -> str:
     embedded_query = vectorizer.encode(query)
     project, project_path = vectorDB.select_project(embedded_query)
-    print("Project: " + project + " Path: " + project_path)
     relevant_chunks = vectorDB.select_project_chunks(embedded_query, project_path)
     context = ""
     for chunk in relevant_chunks:
@@ -37,6 +37,18 @@ def runQuery(query) -> str:
     print(response[0]['generated_text'][-1]["content"])
 
 def main():
+    parser = argparse.ArgumentParser(description="Ask questions about your local projects.")
+    parser.add_argument(
+        "--clear",
+        action="store_true",
+        help="Delete all stored vector databases and exit.",
+    )
+    args = parser.parse_args()
+
+    if args.clear:
+        vectorDB.delete_all_databases()
+        return
+
     chunking.run_discovery_update()
     while True:
         query = input("Query: ")
