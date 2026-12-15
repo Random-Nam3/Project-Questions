@@ -66,10 +66,7 @@ def create_chunks(file_path, project_name):
     chunks = []
     chunk_index = 0
     try:
-        with open(file_path, "r") as f:
-            if f.encoding != "UTF-8":
-                print("Skipping: " + file_path)
-                return []
+        with open(file_path, "r", encoding="utf-8", newline="") as f:
             content = f.read()
             step = CHUNK_SIZE - CHUNK_OVERLAP
             for chunk_index, start in enumerate(range(0, len(content), step)):
@@ -77,7 +74,7 @@ def create_chunks(file_path, project_name):
                 text = content[start:end]
 
                 byte_offset = len(content[:start].encode("utf-8"))
-                byte_size = len(text.encode("utf-8"))
+                char_size = len(text)
 
                 chunks.append({
                     "page_content": text,
@@ -86,7 +83,7 @@ def create_chunks(file_path, project_name):
                         "chunk_index": chunk_index,
                         "offset": byte_offset,
                         "project_name": project_name,
-                        "size": byte_size,
+                        "size": char_size,
                     },
                 })
                 if end == len(content):
@@ -97,7 +94,7 @@ def create_chunks(file_path, project_name):
     return chunks
     
 def read_chunk(metadata):
-    with open(metadata["source"], "r") as f:
+    with open(metadata["source"], "r", encoding="utf-8", newline="") as f:
         f.seek(metadata["offset"])
         chunk = f.read(metadata["size"])
         return chunk
