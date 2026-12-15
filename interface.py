@@ -3,10 +3,22 @@ from RAG import chunking
 from RAG import vectorizer
 import dotenv
 import os
-from transformers import pipeline
+
 dotenv.load_dotenv()
 
 SYSTEM_PROMPT = "You are an assistant answering questions about a user's projects. Answer the user query with the context given citing the information when possible."
+
+_pipe = None
+
+
+def get_llm():
+    global _pipe
+    if _pipe is None:
+        from transformers import pipeline
+
+        _pipe = pipeline("text-generation", model=os.getenv("LLM_MODEL"))
+    return _pipe
+
 
 def runQuery(query) -> str:
     embedded_query = vectorizer.encode(query)
@@ -16,7 +28,7 @@ def runQuery(query) -> str:
     context = ""
     for chunk in relevant_chunks:
         context += str(chunk[1])+chunking.read_chunk(chunk[1]) + "\n"
-    pipe = pipeline("text-generation", model=os.getenv("LLM_MODEL"))
+    pipe = get_llm()
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": f"Context:{context}\n Query: {query}"}
