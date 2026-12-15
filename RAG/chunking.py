@@ -6,8 +6,8 @@ from RAG import vectorizer
 
 load_dotenv()
 
-CHUNK_SIZE = 300
-CHUNK_OVERLAP = 25
+CHUNK_SIZE = 1500 #Characters
+CHUNK_OVERLAP = 150 #Characters
 
 #Doesn't currently account for file changes
 def run_discovery_update():
@@ -70,27 +70,27 @@ def create_chunks(file_path, project_name):
             if f.encoding != "UTF-8":
                 print("Skipping: " + file_path)
                 return []
-            text = ""
-            offset = 0
-            lines = f.readlines()
-            while len(lines) > 0: 
-                line = lines.pop(0)
-                offset += len(line.split())
-                if len(text.split()) > CHUNK_SIZE:
-                    chunks.append({
-                        "page_content": text,
-                        "metadata": {
-                            "source": file_path,
-                            "chunk_index": chunk_index,
-                            "offset" : offset,
-                            "project_name": project_name,
-                            "size": len(text.split())
-                        }
-                    })
-                    chunk_index += 1
-                    text = text[-CHUNK_OVERLAP:]
-                else:
-                    text += line
+            content = f.read()
+            step = CHUNK_SIZE - CHUNK_OVERLAP
+            for chunk_index, start in enumerate(range(0, len(content), step)):
+                end = min(start + CHUNK_SIZE, len(content))
+                text = content[start:end]
+
+                byte_offset = len(content[:start].encode("utf-8"))
+                byte_size = len(text.encode("utf-8"))
+
+                chunks.append({
+                    "page_content": text,
+                    "metadata": {
+                        "source": file_path,
+                        "chunk_index": chunk_index,
+                        "offset": byte_offset,
+                        "project_name": project_name,
+                        "size": byte_size,
+                    },
+                })
+                if end == len(content):
+                    break
     except:
         print("Skipping: " + file_path)
         return []
