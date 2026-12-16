@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from RAG import chunking
 
@@ -111,6 +112,20 @@ class TestChunking(unittest.TestCase):
         missing_path = os.path.join(self.temp_dir.name, "does_not_exist.txt")
         chunks = chunking.create_chunks(missing_path, "test-project")
         self.assertEqual(chunks, [])
+
+    def test_file_exceeding_max_size_is_skipped(self):
+        file_path = self._write_temp_file("too_big.txt", "a" * 101)
+        with patch.object(chunking, "MAX_FILE_SIZE", 100):
+            chunks = chunking.create_chunks(file_path, "test-project")
+        self.assertEqual(chunks, [])
+
+    def test_file_at_exact_max_size_is_chunked(self):
+        content = "a" * 100
+        file_path = self._write_temp_file("exact_max.txt", content)
+        with patch.object(chunking, "MAX_FILE_SIZE", 100):
+            chunks = chunking.create_chunks(file_path, "test-project")
+        self.assertEqual(len(chunks), 1)
+        self.assertEqual(chunks[0]["page_content"], content)
 
 
 if __name__ == "__main__":

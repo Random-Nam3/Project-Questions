@@ -8,6 +8,7 @@ load_dotenv()
 
 CHUNK_SIZE = 1500 #Characters
 CHUNK_OVERLAP = 150 #Characters
+MAX_FILE_SIZE = 5 * 1024 * 1024 #Bytes (5 MB)
 
 #Doesn't currently account for file changes
 def run_discovery_update():
@@ -65,6 +66,9 @@ def create_chunks(file_path, project_name):
     chunks = []
     chunk_index = 0
     try:
+        if os.path.getsize(file_path) > MAX_FILE_SIZE:
+            print(f"Skipping (exceeds max file size): {file_path}")
+            return []
         with open(file_path, "r", encoding="utf-8", newline="") as f:
             content = f.read()
             step = CHUNK_SIZE - CHUNK_OVERLAP
