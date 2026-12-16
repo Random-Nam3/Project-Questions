@@ -26,8 +26,10 @@ def runQuery(query) -> str:
     project, project_path = vectorDB.select_project(embedded_query)
     relevant_chunks = vectorDB.select_project_chunks(embedded_query, project_path)
     context = ""
-    for chunk in relevant_chunks:
-        context += str(chunk[1])+chunking.read_chunk(chunk[1]) + "\n"
+    for i, chunk in enumerate(relevant_chunks):
+        print(chunk)
+        chunk_content = f"Context Chunk {i}: File: {chunk[1]['source']}\n Content: {chunking.read_chunk(chunk[1])}\n"
+        context += chunk_content
     pipe = get_llm()
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},

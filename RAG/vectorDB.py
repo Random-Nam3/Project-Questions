@@ -27,7 +27,8 @@ def get_similar_chunks(query_embedding,db_path:str,top_k=5) -> dict:
         return chunks[:top_k]
 
 def add_project_readme(project_name, readme_content) -> None:
-    embedding = vectorizer.encode_document(str({'project_name':project_name, 'readme_content':readme_content}))
+    document = f"Project Name: {project_name}\nReadme: {readme_content}"
+    embedding = vectorizer.encode_document(document)
     chunk = {'embedding': embedding, 'metadata': {"project_name":project_name}}
     add_embedding(chunk, os.path.expanduser(os.getenv("PROJECT_SUMMARY_DB")))
     

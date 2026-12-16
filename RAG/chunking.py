@@ -54,7 +54,8 @@ def upload_project(project_name):
     for file_path in file_paths:
         chunks = create_chunks(file_path, project_name)
         for chunk in chunks:
-            embedded_chunk = {"embedding": vectorizer.encode_document(str(chunk)), "metadata": chunk["metadata"]}
+            document = f"Project Name: {project_name}\nFile Path: {file_path}\nChunk Index: {chunk['metadata']['chunk_index']}\nOffset: {chunk['metadata']['offset']}\nContent: {chunk['page_content']}"
+            embedded_chunk = {"embedding": vectorizer.encode_document(document), "metadata": chunk["metadata"]}
             vectorDB.add_embedding(embedded_chunk, os.path.expanduser(os.path.join(os.getenv("PROJECTDB_DIRECTORY"), project_name, os.getenv("VECTORDB_PATH"))))
     print("Project " + project_name + " has been added")
 
