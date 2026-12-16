@@ -127,6 +127,65 @@ class TestChunking(unittest.TestCase):
         self.assertEqual(len(chunks), 1)
         self.assertEqual(chunks[0]["page_content"], content)
 
+    def test_collect_project_files_respects_gitignore(self):
+        root = self.temp_dir.name
+        os.makedirs(os.path.join(root, "RAG", "Storage", "Projects"), exist_ok=True)
+        os.makedirs(os.path.join(root, "src", "sub"), exist_ok=True)
+        os.makedirs(os.path.join(root, "build"), exist_ok=True)
+        os.makedirs(os.path.join(root, "src", "build"), exist_ok=True)
+        os.makedirs(os.path.join(root, "ignored_dir"), exist_ok=True)
+
+        self._write_temp_file(
+            ".gitignore",
+            "\n".join([
+                "# comment",
+                ".env",
+                "RAG/Storage/*",
+                "*.log",
+                "!important.log",
+                "*.py[cod]",
+                "/build/",
+                "ignored_dir/",
+            ]) + "\n",
+        )
+        # Nested .gitignore inside src/
+        self._write_temp_file(os.path.join("src", ".gitignore"), "secret.txt\n")
+
+        # Should be IGNORED
+        self._write_temp_file(".env", "SECRET=1")
+        self._write_temp_file(os.path.join("RAG", "Storage", "summaries_db.txt"), "db")
+        self._write_temp_file(os.path.join("RAG", "Storage", "Projects", "VectorDB.txt"), "db")
+        self._write_temp_file("debug.log", "log")
+        self._write_temp_file(os.path.join("src", "app.pyc"), "bytecode")
+        self._write_temp_file(os.path.join("build", "out.txt"), "build artifact")
+        self._write_temp_file(os.path.join("ignored_dir", "hidden.py"), "hidden")
+        self._write_temp_file(os.path.join("src", "secret.txt"), "nested ignored")
+
+        # Should be INCLUDED
+        self._write_temp_file("main.py", "print('hi')")
+        self._write_temp_file("important.log", "keep me")
+        self._write_temp_file(os.path.join("src", "build", "keep.py"), "not root /build/")
+        self._write_temp_file(os.path.join("src", "sub", "helper.py"), "def f(): pass")
+
+        collected = {
+            os.path.relpath(p, root).replace(os.sep, "/")
+            for p in chunking.collect_project_files(root)
+        }
+
+        self.assertIn("main.py", collected)
+        self.assertIn("important.log", collected)
+        self.assertIn("src/build/keep.py", collected)
+        self.assertIn("src/sub/helper.py", collected)
+
+        self.assertNotIn(".env", collected)
+        self.assertNotIn("RAG/Storage/summaries_db.txt", collected)
+        self.assertNotIn("RAG/Storage/Projects/VectorDB.txt", collected)
+        self.assertNotIn("debug.log", collected)
+        self.assertNotIn("src/app.pyc", collected)
+        self.assertNotIn("build/out.txt", collected)
+        self.assertNotIn("ignored_dir/hidden.py", collected)
+        self.assertNotIn("src/secret.txt", collected)
+
 
 if __name__ == "__main__":
     unittest.main()
