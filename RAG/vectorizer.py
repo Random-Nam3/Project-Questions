@@ -17,8 +17,12 @@ def get_model():
     return _model
 
 
-def encode(text: str) -> list[float]:
-    return get_model().encode(text).tolist()
+def encode_query(text: str) -> list[float]:
+    return get_model().encode_query(text).tolist()
+
+
+def encode_document(text: str) -> list[float]:
+    return get_model().encode_document(text).tolist()
 
 
 def compute_cosine_similarity(embedding1: list[float], embedding2: list[float]) -> float:

@@ -22,7 +22,7 @@ def get_llm():
 
 
 def runQuery(query) -> str:
-    embedded_query = vectorizer.encode(query)
+    embedded_query = vectorizer.encode_query(query)
     project, project_path = vectorDB.select_project(embedded_query)
     relevant_chunks = vectorDB.select_project_chunks(embedded_query, project_path)
     context = ""
