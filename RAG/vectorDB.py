@@ -26,7 +26,77 @@ def get_similar_chunks(query_embedding,db_path:str,top_k=5) -> dict:
         chunks.sort(key=lambda x: x[0], reverse=True)
         return chunks[:top_k]
 
+def get_project_db_path(project_name: str) -> str:
+    return os.path.expanduser(
+        os.path.join(os.getenv("PROJECTDB_DIRECTORY"), project_name, os.getenv("VECTORDB_PATH"))
+    )
+
+
+def get_project_hashes_path(project_name: str) -> str:
+    return os.path.expanduser(
+        os.path.join(os.getenv("PROJECTDB_DIRECTORY"), project_name, "hashes.json")
+    )
+
+
+def load_project_hashes(project_name: str) -> dict[str, str]:
+    hashes_path = get_project_hashes_path(project_name)
+    if not os.path.exists(hashes_path):
+        return {}
+    with open(hashes_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_project_hashes(project_name: str, hashes: dict[str, str]) -> None:
+    hashes_path = get_project_hashes_path(project_name)
+    parent = os.path.dirname(hashes_path)
+    if parent and not os.path.exists(parent):
+        os.makedirs(parent)
+    with open(hashes_path, "w", encoding="utf-8") as f:
+        json.dump(hashes, f, indent=2, sort_keys=True)
+
+
+def remove_embeddings_by_sources(db_path: str, sources: set[str]) -> None:
+    if not sources or not os.path.exists(db_path):
+        return
+    kept_lines = []
+    with open(db_path, "r", encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            line_data = json.loads(line)
+            if line_data.get("metadata", {}).get("source") not in sources:
+                kept_lines.append(line)
+    with open(db_path, "w", encoding="utf-8") as f:
+        f.writelines(kept_lines)
+
+
+def remove_project_readme(project_name: str) -> None:
+    summary_db = os.path.expanduser(os.getenv("PROJECT_SUMMARY_DB"))
+    if not os.path.exists(summary_db):
+        return
+    kept_lines = []
+    with open(summary_db, "r", encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            line_data = json.loads(line)
+            if line_data.get("metadata", {}).get("project_name") != project_name:
+                kept_lines.append(line)
+    with open(summary_db, "w", encoding="utf-8") as f:
+        f.writelines(kept_lines)
+
+
+def delete_project_database(project_name: str) -> None:
+    project_dir = os.path.expanduser(os.path.join(os.getenv("PROJECTDB_DIRECTORY"), project_name))
+    if os.path.isdir(project_dir):
+        shutil.rmtree(project_dir)
+    elif os.path.exists(project_dir):
+        os.remove(project_dir)
+    remove_project_readme(project_name)
+
+
 def add_project_readme(project_name, readme_content) -> None:
+    remove_project_readme(project_name)
     document = f"Project Name: {project_name}\nReadme: {readme_content}"
     embedding = vectorizer.encode_document(document)
     chunk = {'embedding': embedding, 'metadata': {"project_name":project_name}}

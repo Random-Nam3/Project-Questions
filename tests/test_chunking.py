@@ -1,9 +1,11 @@
+import json
 import os
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from RAG import chunking
+from RAG import chunking, vectorDB, vectorizer
 
 
 class TestChunking(unittest.TestCase):
@@ -185,6 +187,108 @@ class TestChunking(unittest.TestCase):
         self.assertNotIn("build/out.txt", collected)
         self.assertNotIn("ignored_dir/hidden.py", collected)
         self.assertNotIn("src/secret.txt", collected)
+
+
+class TestIncrementalHashSync(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.projects_root = os.path.join(self.temp_dir.name, "Projects")
+        self.storage_root = os.path.join(self.temp_dir.name, "Storage")
+        self.projectdb_dir = os.path.join(self.storage_root, "Projects")
+        self.summary_db = os.path.join(self.storage_root, "summaries_db.txt")
+        os.makedirs(self.projects_root)
+        os.makedirs(self.projectdb_dir)
+
+        self.env_patch = patch.dict(
+            os.environ,
+            {
+                "PROJECT_DIR": self.projects_root,
+                "PROJECTDB_DIRECTORY": self.projectdb_dir,
+                "VECTORDB_PATH": "VectorDB.txt",
+                "PROJECT_SUMMARY_DB": self.summary_db,
+            },
+        )
+        self.env_patch.start()
+
+    def tearDown(self):
+        self.env_patch.stop()
+        self.temp_dir.cleanup()
+
+    def _read_jsonl(self, file_path: str) -> list[dict]:
+        if not os.path.exists(file_path):
+            return []
+        with open(file_path, "r", encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+
+    def _write(self, rel_path: str, content: str) -> str:
+        full_path = os.path.join(self.projects_root, rel_path)
+        os.makedirs(os.path.dirname(full_path), exist_ok=True)
+        with open(full_path, "w", encoding="utf-8") as f:
+            f.write(content)
+        return full_path
+
+    def test_incremental_sync_detects_add_modify_delete_and_unchanged(self):
+        readme_path = self._write("DemoProj/README.md", "# DemoProj\nInitial readme.")
+        a_path = self._write("DemoProj/a.py", "print('version 1')\n")
+        b_path = self._write("DemoProj/b.py", "x = 42\n")
+
+        with patch.object(vectorizer, "encode_document", side_effect=lambda doc: [float(len(doc))]) as mock_encode:
+            # 1. Initial sync indexes README + all 3 files (README.md, a.py, b.py)
+            chunking.run_discovery_update()
+            self.assertEqual(mock_encode.call_count, 4)
+
+            db_path = vectorDB.get_project_db_path("DemoProj")
+            entries = self._read_jsonl(db_path)
+            self.assertEqual({e["metadata"]["source"] for e in entries}, {readme_path, a_path, b_path})
+            self.assertEqual(len(self._read_jsonl(self.summary_db)), 1)
+
+            # 2. Re-run with no changes -> zero encode calls
+            mock_encode.reset_mock()
+            chunking.run_discovery_update()
+            self.assertEqual(mock_encode.call_count, 0)
+
+            # 3. Modify a.py -> only a.py is re-embedded and replaced (no duplicates)
+            mock_encode.reset_mock()
+            self._write("DemoProj/a.py", "print('version 2 with longer content')\n")
+            chunking.run_discovery_update()
+            self.assertEqual(mock_encode.call_count, 1)
+            entries = self._read_jsonl(db_path)
+            a_entries = [e for e in entries if e["metadata"]["source"] == a_path]
+            self.assertEqual(len(a_entries), 1)
+            self.assertEqual(chunking.read_chunk(a_entries[0]["metadata"]), "print('version 2 with longer content')\n")
+
+            # 4. Add c.py -> only c.py is embedded
+            mock_encode.reset_mock()
+            c_path = self._write("DemoProj/c.py", "def helper(): return 1\n")
+            chunking.run_discovery_update()
+            self.assertEqual(mock_encode.call_count, 1)
+            entries = self._read_jsonl(db_path)
+            self.assertEqual({e["metadata"]["source"] for e in entries}, {readme_path, a_path, b_path, c_path})
+
+            # 5. Delete b.py -> removed from DB with zero encode calls
+            mock_encode.reset_mock()
+            os.remove(b_path)
+            chunking.run_discovery_update()
+            self.assertEqual(mock_encode.call_count, 0)
+            entries = self._read_jsonl(db_path)
+            self.assertEqual({e["metadata"]["source"] for e in entries}, {readme_path, a_path, c_path})
+
+            # 6. Update README -> replaces summary entry (still 1 summary) + updates README chunk
+            mock_encode.reset_mock()
+            self._write("DemoProj/README.md", "# DemoProj\nUpdated readme description.")
+            chunking.run_discovery_update()
+            self.assertEqual(mock_encode.call_count, 2)  # 1 summary + 1 README.md file chunk
+            summaries = self._read_jsonl(self.summary_db)
+            self.assertEqual(len(summaries), 1)
+            self.assertEqual(summaries[0]["metadata"]["project_name"], "DemoProj")
+
+            # 7. Delete entire project -> removes project DB folder and summary entry
+            mock_encode.reset_mock()
+            shutil.rmtree(os.path.join(self.projects_root, "DemoProj"))
+            chunking.run_discovery_update()
+            self.assertEqual(mock_encode.call_count, 0)
+            self.assertEqual(vectorDB.get_project_names(), [])
+            self.assertEqual(self._read_jsonl(self.summary_db), [])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-from os import path
+import hashlib
 import os
 import re
 from dotenv import load_dotenv
@@ -11,30 +11,57 @@ CHUNK_SIZE = 1500 #Characters
 CHUNK_OVERLAP = 150 #Characters
 MAX_FILE_SIZE = 1 * 1024 * 1024 #Bytes (1 MB)
 DEFAULT_IGNORED_DIRS = {".git", "node_modules", "__pycache__", ".venv"}
+README_HASH_KEY = "__readme__"
 
-#Doesn't currently account for file changes
+
+def compute_text_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def compute_file_hash(file_path: str) -> str:
+    size = os.path.getsize(file_path)
+    if size > MAX_FILE_SIZE:
+        return f"oversized:{size}:{int(os.path.getmtime(file_path))}"
+    hasher = hashlib.sha256()
+    with open(file_path, "rb") as f:
+        for block in iter(lambda: f.read(65536), b""):
+            hasher.update(block)
+    return hasher.hexdigest()
+
+
+def discover_projects() -> list[str]:
+    project_root_dir = os.path.expanduser(os.getenv("PROJECT_DIR"))
+    return sorted(
+        entry
+        for entry in os.listdir(project_root_dir)
+        if os.path.isdir(os.path.join(project_root_dir, entry))
+    )
+
+
 def run_discovery_update():
-    projects = discover_projects()
-    for project in projects:
-        upload_project(project)
-    
+    disk_projects = discover_projects()
+    disk_project_set = set(disk_projects)
+
+    # Remove DBs for projects that no longer exist on disk
+    for indexed_project in vectorDB.get_project_names():
+        if indexed_project not in disk_project_set:
+            print(f"Removing deleted project from DB: {indexed_project}")
+            vectorDB.delete_project_database(indexed_project)
+
+    for project in disk_projects:
+        sync_project(project)
+
+
 def get_project_readme(project_name):
-    path = os.path.expanduser(os.getenv("PROJECT_DIR")+project_name+"/")
-    if not os.path.exists(path) or not os.path.isdir(path):
+    project_path = os.path.join(os.path.expanduser(os.getenv("PROJECT_DIR")), project_name)
+    if not os.path.exists(project_path) or not os.path.isdir(project_path):
         return ""
-    files = os.listdir(path)
-    readmes = [f for f in files if f.startswith("README")]
+    files = os.listdir(project_path)
+    readmes = sorted(f for f in files if f.startswith("README"))
     if len(readmes) == 0:
         return ""
-    with open(path + readmes[0], "r") as f:
-        content = f.read()
-        return content
-
-def discover_projects():
-    projects = [directory for directory in os.listdir(os.path.expanduser(os.getenv("PROJECT_DIR")))]
-    current_projects = vectorDB.get_project_names()
-
-    return [project for project in projects if project not in current_projects]
+    with open(os.path.join(project_path, readmes[0]), "r", encoding="utf-8", errors="ignore") as f:
+        return f.read()
 
 def _gitignore_pattern_to_regex(pattern: str, anchored: bool) -> re.Pattern:
     i = 0
@@ -87,7 +114,7 @@ def _gitignore_pattern_to_regex(pattern: str, anchored: bool) -> re.Pattern:
 
 def _load_gitignore_rules(gitignore_path: str, base_dir: str) -> list[tuple[str, re.Pattern, bool, bool]]:
     rules = []
-    if not path.isfile(gitignore_path):
+    if not os.path.isfile(gitignore_path):
         return rules
     with open(gitignore_path, "r", encoding="utf-8", errors="ignore") as f:
         for raw_line in f:
@@ -118,7 +145,7 @@ def _is_ignored(full_path: str, is_dir: bool, rules: list[tuple[str, re.Pattern,
     for base_dir, regex, dir_only, negated in rules:
         if dir_only and not is_dir:
             continue
-        rel_path = path.relpath(full_path, base_dir).replace(os.sep, "/")
+        rel_path = os.path.relpath(full_path, base_dir).replace(os.sep, "/")
         if rel_path.startswith(".."):
             continue
         if regex.match(rel_path):
@@ -128,48 +155,114 @@ def _is_ignored(full_path: str, is_dir: bool, rules: list[tuple[str, re.Pattern,
 
 def collect_project_files(project_root: str) -> list[str]:
     project_root = os.path.expanduser(project_root)
-    if not path.isdir(project_root):
+    if not os.path.isdir(project_root):
         return []
 
     file_paths = []
     queue = [(project_root, [])]
     while queue:
         current_dir, inherited_rules = queue.pop(0)
-        local_rules = _load_gitignore_rules(path.join(current_dir, ".gitignore"), current_dir)
+        local_rules = _load_gitignore_rules(os.path.join(current_dir, ".gitignore"), current_dir)
         active_rules = inherited_rules + local_rules if local_rules else inherited_rules
 
         for item in os.listdir(current_dir):
-            full_path = path.join(current_dir, item)
-            is_dir = path.isdir(full_path)
+            full_path = os.path.join(current_dir, item)
+            is_dir = os.path.isdir(full_path)
             if is_dir and item in DEFAULT_IGNORED_DIRS:
                 continue
             if _is_ignored(full_path, is_dir, active_rules):
                 continue
             if is_dir:
                 queue.append((full_path, active_rules))
-            elif path.isfile(full_path):
+            elif os.path.isfile(full_path):
                 file_paths.append(full_path)
 
     return file_paths
 
 
-def upload_project(project_name):
-    print("Project " + project_name + " has not been added yet")
+def sync_project(project_name: str) -> dict[str, int]:
     readme_content = get_project_readme(project_name)
     if readme_content == "":
-        print("No README found for project " + project_name)
-        return
-    vectorDB.add_project_readme(project_name, readme_content)
+        return {"added": 0, "modified": 0, "deleted": 0, "readme_updated": 0}
 
-    file_paths = collect_project_files(path.join(os.getenv("PROJECT_DIR"), project_name))
-    
+    old_hashes = vectorDB.load_project_hashes(project_name)
+    is_new_project = len(old_hashes) == 0
+    db_path = vectorDB.get_project_db_path(project_name)
+
+    readme_hash = compute_text_hash(readme_content)
+    readme_changed = old_hashes.get(README_HASH_KEY) != readme_hash
+
+    project_root = os.path.join(os.path.expanduser(os.getenv("PROJECT_DIR")), project_name)
+    file_paths = collect_project_files(project_root)
+
+    current_file_hashes: dict[str, str] = {}
     for file_path in file_paths:
+        try:
+            current_file_hashes[file_path] = compute_file_hash(file_path)
+        except OSError:
+            continue
+
+    old_file_hashes = {k: v for k, v in old_hashes.items() if k != README_HASH_KEY}
+
+    added = [p for p in current_file_hashes if p not in old_file_hashes]
+    modified = [
+        p for p in current_file_hashes
+        if p in old_file_hashes and current_file_hashes[p] != old_file_hashes[p]
+    ]
+    deleted = [p for p in old_file_hashes if p not in current_file_hashes]
+
+    if not (added or modified or deleted or readme_changed):
+        return {"added": 0, "modified": 0, "deleted": 0, "readme_updated": 0}
+
+    # If migrating from a pre-hash DB (no hashes.json yet), clear old DB to avoid duplicate chunks
+    if is_new_project and os.path.exists(db_path):
+        os.remove(db_path)
+
+    if readme_changed:
+        vectorDB.add_project_readme(project_name, readme_content)
+
+    to_remove = set(modified) | set(deleted)
+    if to_remove:
+        vectorDB.remove_embeddings_by_sources(db_path, to_remove)
+
+    for file_path in added + modified:
         chunks = create_chunks(file_path, project_name)
         for chunk in chunks:
-            document = f"Project Name: {project_name}\nFile Path: {file_path}\nChunk Index: {chunk['metadata']['chunk_index']}\nOffset: {chunk['metadata']['offset']}\nContent: {chunk['page_content']}"
-            embedded_chunk = {"embedding": vectorizer.encode_document(document), "metadata": chunk["metadata"]}
-            vectorDB.add_embedding(embedded_chunk, os.path.expanduser(os.path.join(os.getenv("PROJECTDB_DIRECTORY"), project_name, os.getenv("VECTORDB_PATH"))))
-    print("Project " + project_name + " has been added")
+            document = (
+                f"Project Name: {project_name}\n"
+                f"File Path: {file_path}\n"
+                f"Chunk Index: {chunk['metadata']['chunk_index']}\n"
+                f"Offset: {chunk['metadata']['offset']}\n"
+                f"Content: {chunk['page_content']}"
+            )
+            embedded_chunk = {
+                "embedding": vectorizer.encode_document(document),
+                "metadata": chunk["metadata"],
+            }
+            vectorDB.add_embedding(embedded_chunk, db_path)
+
+    new_hashes = {README_HASH_KEY: readme_hash, **current_file_hashes}
+    vectorDB.save_project_hashes(project_name, new_hashes)
+
+    if is_new_project:
+        print(f"Project {project_name} has been added ({len(added)} files)")
+    else:
+        print(
+            f"Updated {project_name} "
+            f"(+{len(added)} added, ~{len(modified)} modified, -{len(deleted)} deleted"
+            f"{', README updated' if readme_changed else ''})"
+        )
+
+    return {
+        "added": len(added),
+        "modified": len(modified),
+        "deleted": len(deleted),
+        "readme_updated": int(readme_changed),
+    }
+
+
+def upload_project(project_name):
+    return sync_project(project_name)
 
 
 #Only text chunks for now (pdfs in the future to allow for diagrams etc)
