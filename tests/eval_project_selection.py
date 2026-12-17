@@ -1,4 +1,4 @@
-"""Evaluate project selection accuracy against RAG/Storage/summaries_db.txt.
+"""Evaluate consensus project selection against RAG/Storage/project_summary_dbs/.
 
 Run with:
     .venv/bin/python tests/eval_project_selection.py
@@ -48,51 +48,76 @@ EVAL_PROMPTS: list[tuple[str, str]] = [
 ]
 
 
+def _format_model_votes(per_model: dict[str, dict]) -> str:
+    parts = []
+    for model_name, info in per_model.items():
+        short_name = model_name.split("/")[-1]
+        if info["abstained"]:
+            parts.append(f"{short_name}:ABST({info['top1']},{info['scaled_margin']:.2f})")
+        else:
+            parts.append(f"{short_name}:{info['top1']}({info['scaled_margin']:.2f})")
+    return " | ".join(parts)
+
+
 def evaluate():
-    summary_db = os.path.expanduser(os.getenv("PROJECT_SUMMARY_DB"))
-    if not os.path.exists(summary_db):
-        print(f"Summary DB not found at {summary_db}. Run `question` first to index projects.")
+    summary_dir = vectorDB.get_summary_db_dir()
+    panel = vectorizer.get_selector_model_weights()
+    existing_dbs = [
+        m for m, _ in panel if os.path.exists(vectorDB.get_model_summary_db_path(m))
+    ]
+    if not existing_dbs:
+        print(
+            f"No project summary DBs found in {summary_dir}. "
+            "Run `question` first to index projects."
+        )
         sys.exit(1)
 
-    top1 = 0
-    top2 = 0
-    mrr = 0.0
+    min_margin = vectorizer.get_selector_min_margin()
+    print(f"Selector panel ({len(panel)}): {', '.join(f'{m} (w={w:g})' for m, w in panel)}")
+    print(f"Min scaled margin: {min_margin:.2f}\n")
+
+    correct = 0
+    wrong = 0
+    ties = 0
+    all_abstained = 0
     per_project_correct = defaultdict(int)
     per_project_total = defaultdict(int)
 
     for idx, (prompt, expected) in enumerate(EVAL_PROMPTS, start=1):
-        query_embedding = vectorizer.encode_query(prompt)
-        ranked = vectorDB.get_similar_chunks(query_embedding, summary_db, top_k=5)
-        names = [meta["project_name"] for _, meta in ranked]
-        scores = [float(score) for score, _ in ranked]
-
-        rank = names.index(expected) + 1 if expected in names else None
+        res = vectorDB.select_project_consensus(prompt)
         per_project_total[expected] += 1
 
-        if rank == 1:
-            top1 += 1
+        if res.status == "selected" and res.project_name == expected:
+            correct += 1
             per_project_correct[expected] += 1
-            status = "PASS"
+            tag = "PASS"
+        elif res.status == "selected":
+            wrong += 1
+            tag = "MISS"
+        elif res.status == "tie":
+            ties += 1
+            tag = "TIE "
         else:
-            status = "MISS"
+            all_abstained += 1
+            tag = "ABST"
 
-        if rank is not None and rank <= 2:
-            top2 += 1
-        if rank is not None:
-            mrr += 1.0 / rank
-
-        margin = (scores[0] - scores[1]) if len(scores) > 1 else 0.0
-        top3_str = ", ".join(f"{n} ({s:.3f})" for n, s in zip(names[:3], scores[:3]))
-        print(f"[{status}] #{idx:02d} expected={expected} | margin={margin:.3f}")
+        vote_summary = _format_model_votes(res.per_model)
+        picked_str = res.project_name if res.status == "selected" else f"{res.status}({', '.join(res.candidates)})"
+        print(f"[{tag}] #{idx:02d} expected={expected} | result={picked_str}")
         print(f"       prompt: {prompt}")
-        print(f"       top-3 : {top3_str}")
+        print(f"       votes : {vote_summary}")
 
     total = len(EVAL_PROMPTS)
-    print("\n" + "=" * 60)
-    print(f"Top-1 Accuracy : {top1}/{total} ({top1 / total:.1%})")
-    print(f"Top-2 Recall   : {top2}/{total} ({top2 / total:.1%})")
-    print(f"MRR            : {mrr / total:.3f}")
-    print("\nPer-project Top-1:")
+    committed = correct + wrong
+    precision = (correct / committed) if committed > 0 else 1.0
+
+    print("\n" + "=" * 68)
+    print(f"Overall Correct        : {correct}/{total} ({correct / total:.1%})")
+    print(f"Wrong Selections       : {wrong}/{total} ({wrong / total:.1%})")
+    print(f"Ended Early (Ties)     : {ties}/{total} ({ties / total:.1%})")
+    print(f"Ended Early (Abstained): {all_abstained}/{total} ({all_abstained / total:.1%})")
+    print(f"Precision When Selected: {correct}/{committed} ({precision:.1%})")
+    print("\nPer-project Correct:")
     for project in sorted(per_project_total):
         c = per_project_correct[project]
         t = per_project_total[project]

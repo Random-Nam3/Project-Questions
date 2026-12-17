@@ -195,7 +195,7 @@ class TestIncrementalHashSync(unittest.TestCase):
         self.projects_root = os.path.join(self.temp_dir.name, "Projects")
         self.storage_root = os.path.join(self.temp_dir.name, "Storage")
         self.projectdb_dir = os.path.join(self.storage_root, "Projects")
-        self.summary_db = os.path.join(self.storage_root, "summaries_db.txt")
+        self.summary_db_dir = os.path.join(self.storage_root, "project_summary_dbs")
         os.makedirs(self.projects_root)
         os.makedirs(self.projectdb_dir)
 
@@ -205,7 +205,9 @@ class TestIncrementalHashSync(unittest.TestCase):
                 "PROJECT_DIR": self.projects_root,
                 "PROJECTDB_DIRECTORY": self.projectdb_dir,
                 "VECTORDB_PATH": "VectorDB.txt",
-                "PROJECT_SUMMARY_DB": self.summary_db,
+                "PROJECT_SUMMARY_DB_DIR": self.summary_db_dir,
+                "VECTORIZER_MODEL_NAME": "mock-model",
+                "PROJECT_SELECTOR_MODELS": "mock-model",
             },
         )
         self.env_patch.start()
@@ -232,15 +234,20 @@ class TestIncrementalHashSync(unittest.TestCase):
         a_path = self._write("DemoProj/a.py", "print('version 1')\n")
         b_path = self._write("DemoProj/b.py", "x = 42\n")
 
-        with patch.object(vectorizer, "encode_document", side_effect=lambda doc: [float(len(doc))]) as mock_encode:
+        with patch.object(
+            vectorizer,
+            "encode_document",
+            side_effect=lambda doc, model_name=None: [float(len(doc))],
+        ) as mock_encode:
             # 1. Initial sync indexes README + all 3 files (README.md, a.py, b.py)
             chunking.run_discovery_update()
             self.assertEqual(mock_encode.call_count, 4)
 
             db_path = vectorDB.get_project_db_path("DemoProj")
+            summary_path = vectorDB.get_model_summary_db_path("mock-model")
             entries = self._read_jsonl(db_path)
             self.assertEqual({e["metadata"]["source"] for e in entries}, {readme_path, a_path, b_path})
-            self.assertEqual(len(self._read_jsonl(self.summary_db)), 1)
+            self.assertEqual(len(self._read_jsonl(summary_path)), 1)
 
             # 2. Re-run with no changes -> zero encode calls
             mock_encode.reset_mock()
@@ -278,7 +285,7 @@ class TestIncrementalHashSync(unittest.TestCase):
             self._write("DemoProj/README.md", "# DemoProj\nUpdated readme description.")
             chunking.run_discovery_update()
             self.assertEqual(mock_encode.call_count, 2)  # 1 summary + 1 README.md file chunk
-            summaries = self._read_jsonl(self.summary_db)
+            summaries = self._read_jsonl(summary_path)
             self.assertEqual(len(summaries), 1)
             self.assertEqual(summaries[0]["metadata"]["project_name"], "DemoProj")
 
@@ -288,7 +295,7 @@ class TestIncrementalHashSync(unittest.TestCase):
             chunking.run_discovery_update()
             self.assertEqual(mock_encode.call_count, 0)
             self.assertEqual(vectorDB.get_project_names(), [])
-            self.assertEqual(self._read_jsonl(self.summary_db), [])
+            self.assertEqual(self._read_jsonl(summary_path), [])
 
 
 if __name__ == "__main__":

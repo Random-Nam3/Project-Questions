@@ -191,6 +191,13 @@ def sync_project(project_name: str) -> dict[str, int]:
 
     readme_hash = compute_text_hash(readme_content)
     readme_changed = old_hashes.get(README_HASH_KEY) != readme_hash
+    configured_selector_models = vectorizer.get_selector_model_names()
+    missing_selector_models = [
+        m
+        for m in configured_selector_models
+        if not vectorDB.has_project_readme(project_name, m)
+    ]
+    summary_needs_update = readme_changed or bool(missing_selector_models)
 
     project_root = os.path.join(os.path.expanduser(os.getenv("PROJECT_DIR")), project_name)
     file_paths = collect_project_files(project_root)
@@ -211,7 +218,7 @@ def sync_project(project_name: str) -> dict[str, int]:
     ]
     deleted = [p for p in old_file_hashes if p not in current_file_hashes]
 
-    if not (added or modified or deleted or readme_changed):
+    if not (added or modified or deleted or summary_needs_update):
         return {"added": 0, "modified": 0, "deleted": 0, "readme_updated": 0}
 
     # If migrating from a pre-hash DB (no hashes.json yet), clear old DB to avoid duplicate chunks
@@ -219,7 +226,17 @@ def sync_project(project_name: str) -> dict[str, int]:
         os.remove(db_path)
 
     if readme_changed:
-        vectorDB.add_project_readme(project_name, readme_content)
+        vectorDB.add_project_readme(
+            project_name,
+            readme_content,
+            model_names=configured_selector_models,
+        )
+    elif missing_selector_models:
+        vectorDB.add_project_readme(
+            project_name,
+            readme_content,
+            model_names=missing_selector_models,
+        )
 
     to_remove = set(modified) | set(deleted)
     if to_remove:
@@ -247,22 +264,23 @@ def sync_project(project_name: str) -> dict[str, int]:
     if is_new_project:
         print(f"Project {project_name} has been added ({len(added)} files)")
     else:
+        summary_note = ""
+        if readme_changed:
+            summary_note = ", README updated"
+        elif missing_selector_models:
+            summary_note = f", selector models updated (+{len(missing_selector_models)})"
         print(
             f"Updated {project_name} "
             f"(+{len(added)} added, ~{len(modified)} modified, -{len(deleted)} deleted"
-            f"{', README updated' if readme_changed else ''})"
+            f"{summary_note})"
         )
 
     return {
         "added": len(added),
         "modified": len(modified),
         "deleted": len(deleted),
-        "readme_updated": int(readme_changed),
+        "readme_updated": int(summary_needs_update),
     }
-
-
-def upload_project(project_name):
-    return sync_project(project_name)
 
 
 #Only text chunks for now (pdfs in the future to allow for diagrams etc)

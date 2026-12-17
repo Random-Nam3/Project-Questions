@@ -1,4 +1,4 @@
-"""Benchmark a selection of embedding models against the project-selection evaluation.
+"""Benchmark individual embedding models and consensus panels on project selection.
 
 Reuses EVAL_PROMPTS from tests/eval_project_selection.py and encodes your project
 READMEs in memory (does NOT modify RAG/Storage/).
@@ -18,7 +18,6 @@ Run specific model(s):
 """
 
 import argparse
-from dataclasses import dataclass
 import os
 import sys
 import time
@@ -31,46 +30,27 @@ if PROJECT_ROOT not in sys.path:
 from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
 
-from RAG import chunking, vectorizer
+from RAG import chunking, vectorDB, vectorizer
+from RAG.vectorizer import (
+    KNOWN_MODEL_SPECS,
+    ModelSpec,
+    encode_doc_with_spec,
+    encode_query_with_spec,
+)
 from tests.eval_project_selection import EVAL_PROMPTS
 
 load_dotenv()
 
+CANDIDATE_MODEL_NAMES: list[str] = [
+    "unsloth/embeddinggemma-300m",
+    "sentence-transformers/all-MiniLM-L6-v2",
+    "BAAI/bge-small-en-v1.5",
+    "BAAI/bge-base-en-v1.5",
+    "intfloat/e5-small-v2",
+]
 
-@dataclass(frozen=True)
-class ModelSpec:
-    name: str
-    query_prefix: str = ""
-    doc_prefix: str = ""
-    note: str = ""
-
-
-# Curated small selection of local embedding models (current baseline + light/strong alternatives)
 CANDIDATE_MODELS: list[ModelSpec] = [
-    ModelSpec(
-        name="unsloth/embeddinggemma-300m",
-        note="current baseline (300M, asymmetric prompts)",
-    ),
-    ModelSpec(
-        name="sentence-transformers/all-MiniLM-L6-v2",
-        note="tiny & fast (22M, ~90MB)",
-    ),
-    ModelSpec(
-        name="BAAI/bge-small-en-v1.5",
-        query_prefix="Represent this sentence for searching relevant passages: ",
-        note="small English retrieval (33M, ~130MB)",
-    ),
-    ModelSpec(
-        name="BAAI/bge-base-en-v1.5",
-        query_prefix="Represent this sentence for searching relevant passages: ",
-        note="mid-size English retrieval (109M, ~440MB)",
-    ),
-    ModelSpec(
-        name="intfloat/e5-small-v2",
-        query_prefix="query: ",
-        doc_prefix="passage: ",
-        note="small asymmetric E5 (33M, ~130MB)",
-    ),
+    KNOWN_MODEL_SPECS[name] for name in CANDIDATE_MODEL_NAMES
 ]
 
 
@@ -81,22 +61,6 @@ def load_project_readmes() -> dict[str, str]:
         if readme:
             docs[project] = f"Project Name: {project}\nReadme: {readme}"
     return docs
-
-
-def encode_query_with_spec(model: SentenceTransformer, spec: ModelSpec, text: str) -> list[float]:
-    if spec.query_prefix:
-        return model.encode(spec.query_prefix + text).tolist()
-    if "query" in getattr(model, "prompts", {}):
-        return model.encode_query(text).tolist()
-    return model.encode(text).tolist()
-
-
-def encode_doc_with_spec(model: SentenceTransformer, spec: ModelSpec, text: str) -> list[float]:
-    if spec.doc_prefix:
-        return model.encode(spec.doc_prefix + text).tolist()
-    if "document" in getattr(model, "prompts", {}):
-        return model.encode_document(text).tolist()
-    return model.encode(text).tolist()
 
 
 def evaluate_model(spec: ModelSpec, project_docs: dict[str, str], local_only: bool) -> dict:
@@ -118,15 +82,19 @@ def evaluate_model(spec: ModelSpec, project_docs: dict[str, str], local_only: bo
     mrr = 0.0
     scaled_margins: list[float] = []
     misses: list[tuple[int, str, str, list[tuple[str, float]]]] = []
+    prompt_scores: list[dict[str, float]] = []
 
     t_q0 = time.perf_counter()
     for idx, (prompt, expected) in enumerate(EVAL_PROMPTS, start=1):
         q_emb = encode_query_with_spec(model, spec, prompt)
+        score_map = {
+            project: float(vectorizer.compute_cosine_similarity(q_emb, d_emb))
+            for project, d_emb in doc_embeddings.items()
+        }
+        prompt_scores.append(score_map)
+
         ranked = sorted(
-            (
-                (float(vectorizer.compute_cosine_similarity(q_emb, d_emb)), project)
-                for project, d_emb in doc_embeddings.items()
-            ),
+            ((score, project) for project, score in score_map.items()),
             key=lambda x: x[0],
             reverse=True,
         )
@@ -144,10 +112,9 @@ def evaluate_model(spec: ModelSpec, project_docs: dict[str, str], local_only: bo
         if rank is not None:
             mrr += 1.0 / rank
 
-        score_by_project = dict(zip(names, scores))
-        if expected in score_by_project and len(scores) > 1:
-            expected_score = score_by_project[expected]
-            best_other_score = max(s for p, s in score_by_project.items() if p != expected)
+        if expected in score_map and len(scores) > 1:
+            expected_score = score_map[expected]
+            best_other_score = max(s for p, s in score_map.items() if p != expected)
             spread = scores[0] - scores[-1]
             scaled_margin = (expected_score - best_other_score) / spread if spread > 0 else 0.0
             scaled_margins.append(scaled_margin)
@@ -168,7 +135,60 @@ def evaluate_model(spec: ModelSpec, project_docs: dict[str, str], local_only: bo
         "doc_s": doc_s,
         "query_ms": query_ms,
         "misses": misses,
+        "prompt_scores": prompt_scores,
     }
+
+
+def evaluate_consensus_panel(
+    panel_name: str,
+    model_names: list[str],
+    results_by_name: dict[str, dict],
+    min_margins: list[float],
+) -> None:
+    if any(name not in results_by_name for name in model_names):
+        return
+
+    weights = [(name, 1.0) for name in model_names]
+    total = len(EVAL_PROMPTS)
+    print(f"\nConsensus Panel: {panel_name}")
+    print(f"  Models: {', '.join(model_names)}")
+    print(
+        f"  {'MinMargin':>9s} {'Correct':>11s} {'Wrong':>7s} {'Ties':>6s} "
+        f"{'Abst':>6s} {'SelPrec':>9s}"
+    )
+    print("  " + "-" * 54)
+
+    for margin in min_margins:
+        correct = 0
+        wrong = 0
+        ties = 0
+        abstained = 0
+        for prompt_idx, (_, expected) in enumerate(EVAL_PROMPTS):
+            per_model_scores = {
+                name: results_by_name[name]["prompt_scores"][prompt_idx]
+                for name in model_names
+            }
+            res = vectorDB.tally_consensus_votes(
+                per_model_scores=per_model_scores,
+                model_weights=weights,
+                min_margin=margin,
+            )
+            if res.status == "selected" and res.project_name == expected:
+                correct += 1
+            elif res.status == "selected":
+                wrong += 1
+            elif res.status == "tie":
+                ties += 1
+            else:
+                abstained += 1
+
+        committed = correct + wrong
+        sel_prec = f"{correct / committed:.1%}" if committed > 0 else "N/A"
+        correct_s = f"{correct}/{total} ({correct / total:.0%})"
+        print(
+            f"  {margin:9.2f} {correct_s:>11s} {wrong:7d} {ties:6d} "
+            f"{abstained:6d} {sel_prec:>9s}"
+        )
 
 
 def main():
@@ -191,8 +211,7 @@ def main():
         sys.exit(1)
 
     if args.models:
-        known = {m.name: m for m in CANDIDATE_MODELS}
-        specs = [known.get(name, ModelSpec(name=name)) for name in args.models]
+        specs = [vectorizer.get_model_spec(name) for name in args.models]
     else:
         specs = CANDIDATE_MODELS
 
@@ -223,6 +242,7 @@ def main():
         print("No models completed evaluation.")
         sys.exit(1)
 
+    results_by_name = {r["name"]: r for r in results}
     results.sort(key=lambda r: (r["top1"], r["mrr"], r["avg_scaled_margin"]), reverse=True)
 
     print("=" * 102)
@@ -237,6 +257,23 @@ def main():
         print(
             f"{r['name']:42s} {top1_s:>11s} {top2_s:>11s} {r['mrr']:6.3f} "
             f"{r['avg_scaled_margin']:+8.3f} {r['dim']:5d} {r['load_s']:6.2f}s {r['query_ms']:6.1f}"
+        )
+
+    margins_to_test = [0.0, 0.05, 0.10, 0.15, 0.20]
+    configured_panel = vectorizer.get_selector_model_names()
+    if len(configured_panel) >= 2:
+        evaluate_consensus_panel(
+            "Configured Panel (.env)",
+            configured_panel,
+            results_by_name,
+            margins_to_test,
+        )
+    if len(results) > len(configured_panel):
+        evaluate_consensus_panel(
+            f"All Evaluated Models ({len(results)})",
+            [r["name"] for r in results],
+            results_by_name,
+            margins_to_test,
         )
 
     if not args.local_only:
