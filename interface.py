@@ -1,24 +1,8 @@
 import argparse
-import os
-import dotenv
+import constants
 from RAG import chunking
 from RAG import vectorDB
 from RAG import vectorizer
-
-dotenv.load_dotenv()
-
-SYSTEM_PROMPT = (
-    "You are an assistant answering questions about a user's projects. "
-    "Answer the user query with the context given citing the information when possible."
-)
-
-NO_CONSENSUS_SYSTEM_PROMPT = (
-    "You are an assistant helping a user ask questions about their local projects. "
-    "Project selection could not confidently identify a single project for the user's "
-    "question, so no project files were retrieved. Do not guess or invent details about "
-    "any project. Briefly explain that the question was ambiguous and ask the user to "
-    "clarify which project they mean."
-)
 
 _pipe = None
 
@@ -28,7 +12,7 @@ def get_llm():
     if _pipe is None:
         from transformers import pipeline
 
-        _pipe = pipeline("text-generation", model=os.getenv("LLM_MODEL"))
+        _pipe = pipeline("text-generation", model=constants.LLM_MODEL)
     return _pipe
 
 
@@ -50,7 +34,7 @@ def build_no_consensus_messages(
             "Let the user know no single project matched clearly and ask them to specify which project they are asking about or provide more detail."
         )
     return [
-        {"role": "system", "content": NO_CONSENSUS_SYSTEM_PROMPT},
+        {"role": "system", "content": constants.NO_CONSENSUS_SYSTEM_PROMPT},
         {"role": "user", "content": user_content},
     ]
 
@@ -110,7 +94,7 @@ def runQuery(query: str, debug: bool = False) -> str:
 
     pipe = get_llm()
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": constants.SYSTEM_PROMPT},
         {"role": "user", "content": f"Context:{context}\n Query: {query}"},
     ]
     response = pipe(messages, max_new_tokens=512)

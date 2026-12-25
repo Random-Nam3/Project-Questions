@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import constants
 from RAG import chunking, vectorDB, vectorizer
 
 
@@ -43,7 +44,7 @@ class TestChunking(unittest.TestCase):
         self.assertEqual(chunking.read_chunk(chunk["metadata"]), content)
 
     def test_exact_chunk_size_produces_single_chunk(self):
-        content = "a" * chunking.CHUNK_SIZE
+        content = "a" * constants.CHUNK_SIZE
         file_path = self._write_temp_file("exact.txt", content)
 
         chunks = chunking.create_chunks(file_path, "test-project")
@@ -56,7 +57,7 @@ class TestChunking(unittest.TestCase):
         # Build distinct numbered lines totaling well over 2 * CHUNK_SIZE characters
         lines = [f"Line {i:04d}: the quick brown fox jumps over the lazy dog.\n" for i in range(100)]
         content = "".join(lines)
-        self.assertGreater(len(content), chunking.CHUNK_SIZE * 2)
+        self.assertGreater(len(content), constants.CHUNK_SIZE * 2)
 
         file_path = self._write_temp_file("large.txt", content)
         chunks = chunking.create_chunks(file_path, "test-project")
@@ -75,8 +76,8 @@ class TestChunking(unittest.TestCase):
                 prev_text = chunks[i - 1]["page_content"]
                 curr_text = chunk["page_content"]
                 self.assertEqual(
-                    prev_text[-chunking.CHUNK_OVERLAP :],
-                    curr_text[: chunking.CHUNK_OVERLAP],
+                    prev_text[-constants.CHUNK_OVERLAP :],
+                    curr_text[: constants.CHUNK_OVERLAP],
                     f"overlap mismatch between chunk {i - 1} and {i}",
                 )
 
@@ -88,7 +89,7 @@ class TestChunking(unittest.TestCase):
         # Multi-byte UTF-8 characters (2-, 3-, and 4-byte code points)
         line = "café — résumé 🚀 日本語\n"
         content = line * 150
-        self.assertGreater(len(content), chunking.CHUNK_SIZE)
+        self.assertGreater(len(content), constants.CHUNK_SIZE)
 
         file_path = self._write_temp_file("utf8.txt", content)
         chunks = chunking.create_chunks(file_path, "test-project")
@@ -117,14 +118,14 @@ class TestChunking(unittest.TestCase):
 
     def test_file_exceeding_max_size_is_skipped(self):
         file_path = self._write_temp_file("too_big.txt", "a" * 101)
-        with patch.object(chunking, "MAX_FILE_SIZE", 100):
+        with patch.object(constants, "MAX_FILE_SIZE", 100):
             chunks = chunking.create_chunks(file_path, "test-project")
         self.assertEqual(chunks, [])
 
     def test_file_at_exact_max_size_is_chunked(self):
         content = "a" * 100
         file_path = self._write_temp_file("exact_max.txt", content)
-        with patch.object(chunking, "MAX_FILE_SIZE", 100):
+        with patch.object(constants, "MAX_FILE_SIZE", 100):
             chunks = chunking.create_chunks(file_path, "test-project")
         self.assertEqual(len(chunks), 1)
         self.assertEqual(chunks[0]["page_content"], content)
@@ -199,21 +200,19 @@ class TestIncrementalHashSync(unittest.TestCase):
         os.makedirs(self.projects_root)
         os.makedirs(self.projectdb_dir)
 
-        self.env_patch = patch.dict(
-            os.environ,
-            {
-                "PROJECT_DIR": self.projects_root,
-                "PROJECTDB_DIRECTORY": self.projectdb_dir,
-                "VECTORDB_PATH": "VectorDB.txt",
-                "PROJECT_SUMMARY_DB_DIR": self.summary_db_dir,
-                "VECTORIZER_MODEL_NAME": "mock-model",
-                "PROJECT_SELECTOR_MODELS": "mock-model",
-            },
+        self.const_patch = patch.multiple(
+            constants,
+            PROJECT_DIR=self.projects_root,
+            PROJECTDB_DIRECTORY=self.projectdb_dir,
+            VECTORDB_PATH="VectorDB.txt",
+            PROJECT_SUMMARY_DB_DIR=self.summary_db_dir,
+            VECTORIZER_MODEL_NAME="mock-model",
+            PROJECT_SELECTOR_MODELS=["mock-model"],
         )
-        self.env_patch.start()
+        self.const_patch.start()
 
     def tearDown(self):
-        self.env_patch.stop()
+        self.const_patch.stop()
         self.temp_dir.cleanup()
 
     def _read_jsonl(self, file_path: str) -> list[dict]:

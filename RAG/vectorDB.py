@@ -1,12 +1,10 @@
 from dataclasses import dataclass
-from dotenv import load_dotenv
 import json
 import math
 import os
 import shutil
+import constants
 from RAG import vectorizer
-
-load_dotenv()
 
 # Due to the small scope of the data, we load everything into memory.
 # For larger datasets, consider using an optimised vector database.
@@ -25,16 +23,14 @@ class ProjectSelectionResult:
 
 
 def get_project_names() -> list[str]:
-    projects_dir = os.path.expanduser(os.getenv("PROJECTDB_DIRECTORY"))
+    projects_dir = os.path.expanduser(constants.PROJECTDB_DIRECTORY)
     if not os.path.exists(projects_dir):
         return []
     return sorted(name for name in os.listdir(projects_dir))
 
 
 def get_summary_db_dir() -> str:
-    return os.path.expanduser(
-        os.getenv("PROJECT_SUMMARY_DB_DIR", "RAG/Storage/project_summary_dbs/")
-    )
+    return os.path.expanduser(constants.PROJECT_SUMMARY_DB_DIR)
 
 
 def get_model_summary_db_path(model_name: str) -> str:
@@ -75,14 +71,14 @@ def get_similar_chunks(
 def get_project_db_path(project_name: str) -> str:
     return os.path.expanduser(
         os.path.join(
-            os.getenv("PROJECTDB_DIRECTORY"), project_name, os.getenv("VECTORDB_PATH")
+            constants.PROJECTDB_DIRECTORY, project_name, constants.VECTORDB_PATH
         )
     )
 
 
 def get_project_hashes_path(project_name: str) -> str:
     return os.path.expanduser(
-        os.path.join(os.getenv("PROJECTDB_DIRECTORY"), project_name, "hashes.json")
+        os.path.join(constants.PROJECTDB_DIRECTORY, project_name, "hashes.json")
     )
 
 
@@ -154,7 +150,7 @@ def remove_project_readme(
 
 def delete_project_database(project_name: str) -> None:
     project_dir = os.path.expanduser(
-        os.path.join(os.getenv("PROJECTDB_DIRECTORY"), project_name)
+        os.path.join(constants.PROJECTDB_DIRECTORY, project_name)
     )
     if os.path.isdir(project_dir):
         shutil.rmtree(project_dir)
@@ -363,7 +359,7 @@ def add_embedding(embedding, path) -> None:
 
 
 def delete_all_databases() -> None:
-    projects_dir = os.path.expanduser(os.getenv("PROJECTDB_DIRECTORY"))
+    projects_dir = os.path.expanduser(constants.PROJECTDB_DIRECTORY)
     summary_dir = get_summary_db_dir()
     deleted = []
 

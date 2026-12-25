@@ -4,22 +4,25 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
+import constants
 import interface
 from RAG import chunking, vectorDB, vectorizer
 
 
 class TestSelectorConfig(unittest.TestCase):
-    def test_default_fallback_when_selector_models_unset(self):
-        with patch.dict(
-            os.environ,
-            {"VECTORIZER_MODEL_NAME": "model-a", "PROJECT_SELECTOR_MODELS": ""},
+    def test_default_fallback_when_selector_models_empty(self):
+        with patch.multiple(
+            constants,
+            VECTORIZER_MODEL_NAME="model-a",
+            PROJECT_SELECTOR_MODELS=[],
         ):
             self.assertEqual(vectorizer.get_selector_model_weights(), [("model-a", 1.0)])
 
     def test_parse_models_and_optional_weights(self):
-        with patch.dict(
-            os.environ,
-            {"PROJECT_SELECTOR_MODELS": "m1, m2:2.5, m3:0.5"},
+        with patch.object(
+            constants,
+            "PROJECT_SELECTOR_MODELS",
+            ["m1", ("m2", 2.5), ("m3", 0.5)],
         ):
             self.assertEqual(
                 vectorizer.get_selector_model_weights(),
@@ -27,23 +30,23 @@ class TestSelectorConfig(unittest.TestCase):
             )
 
     def test_duplicate_or_invalid_weights_raise(self):
-        with patch.dict(os.environ, {"PROJECT_SELECTOR_MODELS": "m1,m1"}):
+        with patch.object(constants, "PROJECT_SELECTOR_MODELS", ["m1", "m1"]):
             with self.assertRaises(ValueError):
                 vectorizer.get_selector_model_weights()
 
-        with patch.dict(os.environ, {"PROJECT_SELECTOR_MODELS": "m1:0"}):
+        with patch.object(constants, "PROJECT_SELECTOR_MODELS", [("m1", 0)]):
             with self.assertRaises(ValueError):
                 vectorizer.get_selector_model_weights()
 
     def test_min_margin_validation(self):
-        with patch.dict(os.environ, {"PROJECT_SELECTOR_MIN_MARGIN": "0.1"}):
+        with patch.object(constants, "PROJECT_SELECTOR_MIN_MARGIN", 0.1):
             self.assertAlmostEqual(vectorizer.get_selector_min_margin(), 0.1)
 
-        with patch.dict(os.environ, {"PROJECT_SELECTOR_MIN_MARGIN": "1.0"}):
+        with patch.object(constants, "PROJECT_SELECTOR_MIN_MARGIN", 1.0):
             with self.assertRaises(ValueError):
                 vectorizer.get_selector_min_margin()
 
-        with patch.dict(os.environ, {"PROJECT_SELECTOR_MIN_MARGIN": "-0.05"}):
+        with patch.object(constants, "PROJECT_SELECTOR_MIN_MARGIN", -0.05):
             with self.assertRaises(ValueError):
                 vectorizer.get_selector_min_margin()
 
@@ -162,19 +165,19 @@ class TestConsensusVoting(unittest.TestCase):
         self.assertEqual(res.status, "selected")
         self.assertEqual(res.project_name, "A")
 
-    def test_tally_uses_env_min_margin_when_omitted(self):
+    def test_tally_uses_constants_min_margin_when_omitted(self):
         # m3 scaled margin = (0.55 - 0.50) / (0.55 - 0.10) = 0.111
         scores = {
             "m1": {"A": 0.9, "B": 0.4, "C": 0.1},
             "m2": {"B": 0.9, "A": 0.4, "C": 0.1},
             "m3": {"A": 0.55, "B": 0.50, "C": 0.10},
         }
-        with patch.dict(os.environ, {"PROJECT_SELECTOR_MIN_MARGIN": "0.15"}):
+        with patch.object(constants, "PROJECT_SELECTOR_MIN_MARGIN", 0.15):
             res_high = vectorDB.tally_consensus_votes(scores, self.weights)
         self.assertTrue(res_high.per_model["m3"]["abstained"])
         self.assertEqual(res_high.status, "tie")
 
-        with patch.dict(os.environ, {"PROJECT_SELECTOR_MIN_MARGIN": "0.05"}):
+        with patch.object(constants, "PROJECT_SELECTOR_MIN_MARGIN", 0.05):
             res_low = vectorDB.tally_consensus_votes(scores, self.weights)
         self.assertFalse(res_low.per_model["m3"]["abstained"])
         self.assertEqual(res_low.status, "selected")
@@ -214,7 +217,7 @@ class TestInterfaceEarlyExit(unittest.TestCase):
         mock_chunks.assert_not_called()
         mock_pipe.assert_called_once()
         sent_messages = mock_pipe.call_args[0][0]
-        self.assertEqual(sent_messages[0]["content"], interface.NO_CONSENSUS_SYSTEM_PROMPT)
+        self.assertEqual(sent_messages[0]["content"], constants.NO_CONSENSUS_SYSTEM_PROMPT)
         self.assertIn("tie", sent_messages[1]["content"].lower())
         self.assertIn("Multi-Cloud-Storage", sent_messages[1]["content"])
         self.assertIn("Project-Questions", sent_messages[1]["content"])
@@ -245,7 +248,7 @@ class TestInterfaceEarlyExit(unittest.TestCase):
         mock_chunks.assert_not_called()
         mock_pipe.assert_called_once()
         sent_messages = mock_pipe.call_args[0][0]
-        self.assertEqual(sent_messages[0]["content"], interface.NO_CONSENSUS_SYSTEM_PROMPT)
+        self.assertEqual(sent_messages[0]["content"], constants.NO_CONSENSUS_SYSTEM_PROMPT)
         self.assertIn("Local_LLM", sent_messages[1]["content"])
         self.assertIn("Project-Questions", sent_messages[1]["content"])
 
@@ -286,7 +289,7 @@ class TestInterfaceEarlyExit(unittest.TestCase):
         mock_single_encode.assert_not_called()
         mock_chunks.assert_called_once_with([0.42], "/fake/VectorDB.txt")
         sent_messages = mock_pipe.call_args[0][0]
-        self.assertEqual(sent_messages[0]["content"], interface.SYSTEM_PROMPT)
+        self.assertEqual(sent_messages[0]["content"], constants.SYSTEM_PROMPT)
 
 
 class TestMultiModelSummarySync(unittest.TestCase):
@@ -299,22 +302,20 @@ class TestMultiModelSummarySync(unittest.TestCase):
         os.makedirs(self.projects_root)
         os.makedirs(self.projectdb_dir)
 
-        self.env_patch = patch.dict(
-            os.environ,
-            {
-                "PROJECT_DIR": self.projects_root,
-                "PROJECTDB_DIRECTORY": self.projectdb_dir,
-                "VECTORDB_PATH": "VectorDB.txt",
-                "PROJECT_SUMMARY_DB_DIR": self.summary_db_dir,
-                "VECTORIZER_MODEL_NAME": "org/m1",
-                "PROJECT_SELECTOR_MODELS": "org/m1,org/m2",
-                "PROJECT_SELECTOR_MIN_MARGIN": "0.1",
-            },
+        self.const_patch = patch.multiple(
+            constants,
+            PROJECT_DIR=self.projects_root,
+            PROJECTDB_DIRECTORY=self.projectdb_dir,
+            VECTORDB_PATH="VectorDB.txt",
+            PROJECT_SUMMARY_DB_DIR=self.summary_db_dir,
+            VECTORIZER_MODEL_NAME="org/m1",
+            PROJECT_SELECTOR_MODELS=["org/m1", "org/m2"],
+            PROJECT_SELECTOR_MIN_MARGIN=0.1,
         )
-        self.env_patch.start()
+        self.const_patch.start()
 
     def tearDown(self):
-        self.env_patch.stop()
+        self.const_patch.stop()
         self.temp_dir.cleanup()
 
     def _write(self, rel_path: str, content: str) -> str:
@@ -355,7 +356,9 @@ class TestMultiModelSummarySync(unittest.TestCase):
 
             # Add org/m3 to PROJECT_SELECTOR_MODELS without modifying any files
             calls.clear()
-            with patch.dict(os.environ, {"PROJECT_SELECTOR_MODELS": "org/m1,org/m2,org/m3"}):
+            with patch.object(
+                constants, "PROJECT_SELECTOR_MODELS", ["org/m1", "org/m2", "org/m3"]
+            ):
                 chunking.run_discovery_update()
 
             # Only org/m3 summary file should have been created & embedded

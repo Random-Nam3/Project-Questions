@@ -13,10 +13,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from dotenv import load_dotenv
 from RAG import vectorDB, vectorizer
-
-load_dotenv()
 
 # 20 prompts across the 5 indexed projects (4 per project: explicit, implicit, specific, short)
 EVAL_PROMPTS: list[tuple[str, str]] = [

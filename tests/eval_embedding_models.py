@@ -27,7 +27,6 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
 
 from RAG import chunking, vectorDB, vectorizer
@@ -38,8 +37,6 @@ from RAG.vectorizer import (
     encode_query_with_spec,
 )
 from tests.eval_project_selection import EVAL_PROMPTS
-
-load_dotenv()
 
 CANDIDATE_MODEL_NAMES: list[str] = [
     "unsloth/embeddinggemma-300m",
@@ -263,7 +260,7 @@ def main():
     configured_panel = vectorizer.get_selector_model_names()
     if len(configured_panel) >= 2:
         evaluate_consensus_panel(
-            "Configured Panel (.env)",
+            "Configured Panel (constants.py)",
             configured_panel,
             results_by_name,
             margins_to_test,

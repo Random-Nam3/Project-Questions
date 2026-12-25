@@ -1,17 +1,9 @@
 import hashlib
 import os
 import re
-from dotenv import load_dotenv
+import constants
 from RAG import vectorDB
 from RAG import vectorizer
-
-load_dotenv()
-
-CHUNK_SIZE = 1500 #Characters
-CHUNK_OVERLAP = 150 #Characters
-MAX_FILE_SIZE = 1 * 1024 * 1024 #Bytes (1 MB)
-DEFAULT_IGNORED_DIRS = {".git", "node_modules", "__pycache__", ".venv"}
-README_HASH_KEY = "__readme__"
 
 
 def compute_text_hash(text: str) -> str:
@@ -20,7 +12,7 @@ def compute_text_hash(text: str) -> str:
 
 def compute_file_hash(file_path: str) -> str:
     size = os.path.getsize(file_path)
-    if size > MAX_FILE_SIZE:
+    if size > constants.MAX_FILE_SIZE:
         return f"oversized:{size}:{int(os.path.getmtime(file_path))}"
     hasher = hashlib.sha256()
     with open(file_path, "rb") as f:
@@ -30,7 +22,7 @@ def compute_file_hash(file_path: str) -> str:
 
 
 def discover_projects() -> list[str]:
-    project_root_dir = os.path.expanduser(os.getenv("PROJECT_DIR"))
+    project_root_dir = os.path.expanduser(constants.PROJECT_DIR)
     return sorted(
         entry
         for entry in os.listdir(project_root_dir)
@@ -53,7 +45,7 @@ def run_discovery_update():
 
 
 def get_project_readme(project_name):
-    project_path = os.path.join(os.path.expanduser(os.getenv("PROJECT_DIR")), project_name)
+    project_path = os.path.join(os.path.expanduser(constants.PROJECT_DIR), project_name)
     if not os.path.exists(project_path) or not os.path.isdir(project_path):
         return ""
     files = os.listdir(project_path)
@@ -168,7 +160,7 @@ def collect_project_files(project_root: str) -> list[str]:
         for item in os.listdir(current_dir):
             full_path = os.path.join(current_dir, item)
             is_dir = os.path.isdir(full_path)
-            if is_dir and item in DEFAULT_IGNORED_DIRS:
+            if is_dir and item in constants.DEFAULT_IGNORED_DIRS:
                 continue
             if _is_ignored(full_path, is_dir, active_rules):
                 continue
@@ -190,7 +182,7 @@ def sync_project(project_name: str) -> dict[str, int]:
     db_path = vectorDB.get_project_db_path(project_name)
 
     readme_hash = compute_text_hash(readme_content)
-    readme_changed = old_hashes.get(README_HASH_KEY) != readme_hash
+    readme_changed = old_hashes.get(constants.README_HASH_KEY) != readme_hash
     configured_selector_models = vectorizer.get_selector_model_names()
     missing_selector_models = [
         m
@@ -199,7 +191,7 @@ def sync_project(project_name: str) -> dict[str, int]:
     ]
     summary_needs_update = readme_changed or bool(missing_selector_models)
 
-    project_root = os.path.join(os.path.expanduser(os.getenv("PROJECT_DIR")), project_name)
+    project_root = os.path.join(os.path.expanduser(constants.PROJECT_DIR), project_name)
     file_paths = collect_project_files(project_root)
 
     current_file_hashes: dict[str, str] = {}
@@ -209,7 +201,7 @@ def sync_project(project_name: str) -> dict[str, int]:
         except OSError:
             continue
 
-    old_file_hashes = {k: v for k, v in old_hashes.items() if k != README_HASH_KEY}
+    old_file_hashes = {k: v for k, v in old_hashes.items() if k != constants.README_HASH_KEY}
 
     added = [p for p in current_file_hashes if p not in old_file_hashes]
     modified = [
@@ -258,7 +250,7 @@ def sync_project(project_name: str) -> dict[str, int]:
             }
             vectorDB.add_embedding(embedded_chunk, db_path)
 
-    new_hashes = {README_HASH_KEY: readme_hash, **current_file_hashes}
+    new_hashes = {constants.README_HASH_KEY: readme_hash, **current_file_hashes}
     vectorDB.save_project_hashes(project_name, new_hashes)
 
     if is_new_project:
@@ -288,14 +280,14 @@ def create_chunks(file_path, project_name):
     chunks = []
     chunk_index = 0
     try:
-        if os.path.getsize(file_path) > MAX_FILE_SIZE:
+        if os.path.getsize(file_path) > constants.MAX_FILE_SIZE:
             print(f"Skipping (exceeds max file size): {file_path}")
             return []
         with open(file_path, "r", encoding="utf-8", newline="") as f:
             content = f.read()
-            step = CHUNK_SIZE - CHUNK_OVERLAP
+            step = constants.CHUNK_SIZE - constants.CHUNK_OVERLAP
             for chunk_index, start in enumerate(range(0, len(content), step)):
-                end = min(start + CHUNK_SIZE, len(content))
+                end = min(start + constants.CHUNK_SIZE, len(content))
                 text = content[start:end]
 
                 byte_offset = len(content[:start].encode("utf-8"))

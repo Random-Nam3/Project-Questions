@@ -1,9 +1,6 @@
 from dataclasses import dataclass
-import os
 import numpy as np
-from dotenv import load_dotenv
-
-load_dotenv()
+import constants
 
 
 @dataclass(frozen=True)
@@ -62,7 +59,7 @@ _models: dict[str, object] = {}
 
 
 def get_default_model_name() -> str:
-    return os.getenv("VECTORIZER_MODEL_NAME", "unsloth/embeddinggemma-300m")
+    return constants.VECTORIZER_MODEL_NAME
 
 
 def get_model_spec(model_name: str) -> ModelSpec:
@@ -70,28 +67,29 @@ def get_model_spec(model_name: str) -> ModelSpec:
 
 
 def get_selector_model_weights() -> list[tuple[str, float]]:
-    raw = os.getenv("PROJECT_SELECTOR_MODELS", "").strip()
-    if not raw:
+    entries = constants.PROJECT_SELECTOR_MODELS
+    if not entries:
         return [(get_default_model_name(), 1.0)]
 
     result: list[tuple[str, float]] = []
     seen: set[str] = set()
-    for token in raw.split(","):
-        entry = token.strip()
-        if not entry:
-            continue
-        if ":" in entry:
-            name_part, weight_part = entry.rsplit(":", 1)
-            name = name_part.strip()
+    for entry in entries:
+        if isinstance(entry, str):
+            name = entry.strip()
+            weight = 1.0
+        elif isinstance(entry, tuple) and len(entry) == 2:
+            raw_name, raw_weight = entry
+            name = str(raw_name).strip()
             try:
-                weight = float(weight_part.strip())
-            except ValueError as exc:
+                weight = float(raw_weight)
+            except (TypeError, ValueError) as exc:
                 raise ValueError(
                     f"Invalid weight in PROJECT_SELECTOR_MODELS entry '{entry}'"
                 ) from exc
         else:
-            name = entry
-            weight = 1.0
+            raise ValueError(
+                f"Invalid PROJECT_SELECTOR_MODELS entry '{entry}': expected str or (name, weight)"
+            )
 
         if not name:
             raise ValueError(f"Empty model name in PROJECT_SELECTOR_MODELS entry '{entry}'")
@@ -115,13 +113,12 @@ def get_selector_model_names() -> list[str]:
 
 
 def get_selector_min_margin() -> float:
-    raw = os.getenv("PROJECT_SELECTOR_MIN_MARGIN", "").strip()
-    if not raw:
-        return 0.0
     try:
-        margin = float(raw)
-    except ValueError as exc:
-        raise ValueError(f"Invalid PROJECT_SELECTOR_MIN_MARGIN value: '{raw}'") from exc
+        margin = float(constants.PROJECT_SELECTOR_MIN_MARGIN)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Invalid PROJECT_SELECTOR_MIN_MARGIN value: '{constants.PROJECT_SELECTOR_MIN_MARGIN}'"
+        ) from exc
     if not (0.0 <= margin < 1.0):
         raise ValueError(
             f"PROJECT_SELECTOR_MIN_MARGIN must be in [0.0, 1.0), got {margin}"
