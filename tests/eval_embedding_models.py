@@ -3,10 +3,6 @@
 Reuses EVAL_PROMPTS from tests/eval_project_selection.py and encodes your project
 READMEs in memory (does NOT modify RAG/Storage/).
 
-Note: Run this twice for accurate Load timings — the first run may include
-downloading uncached models from Hugging Face. For the cleanest local load-time
-comparison after downloading, re-run with `--local-only`.
-
 Run all models (downloads any models not yet cached on Hugging Face):
     .venv/bin/python tests/eval_embedding_models.py
 
@@ -27,6 +23,8 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+from huggingface_hub import snapshot_download
+from huggingface_hub.errors import LocalEntryNotFoundError
 from sentence_transformers import SentenceTransformer
 
 from RAG import chunking, vectorDB, vectorizer
@@ -60,10 +58,46 @@ def load_project_readmes() -> dict[str, str]:
     return docs
 
 
+def load_model_timed_from_cache(
+    model_name: str, local_only: bool
+) -> tuple[SentenceTransformer, float, bool]:
+    """Load a SentenceTransformer while timing only the local cache load.
+
+    Returns (model, load_seconds, was_downloaded).
+    """
+    downloaded = False
+
+    if not os.path.isdir(model_name):
+        try:
+            snapshot_download(model_name, local_files_only=True)
+        except (LocalEntryNotFoundError, OSError):
+            if local_only:
+                raise
+            print("  Not in local cache — downloading (excluded from load time)...")
+            snapshot_download(model_name)
+            downloaded = True
+
+    try:
+        t0 = time.perf_counter()
+        model = SentenceTransformer(model_name, local_files_only=True)
+        load_s = time.perf_counter() - t0
+        return model, load_s, downloaded
+    except (LocalEntryNotFoundError, OSError):
+        if local_only or downloaded:
+            raise
+        # Handle incomplete local cache by completing the download first, then re-timing
+        print("  Incomplete local cache — downloading (excluded from load time)...")
+        snapshot_download(model_name)
+        t0 = time.perf_counter()
+        model = SentenceTransformer(model_name, local_files_only=True)
+        load_s = time.perf_counter() - t0
+        return model, load_s, True
+
+
 def evaluate_model(spec: ModelSpec, project_docs: dict[str, str], local_only: bool) -> dict:
-    t0 = time.perf_counter()
-    model = SentenceTransformer(spec.name, local_files_only=local_only)
-    load_s = time.perf_counter() - t0
+    model, load_s, downloaded = load_model_timed_from_cache(
+        spec.name, local_only=local_only
+    )
 
     # Embed all project READMEs in memory
     t_doc0 = time.perf_counter()
@@ -129,6 +163,7 @@ def evaluate_model(spec: ModelSpec, project_docs: dict[str, str], local_only: bo
         "mrr": mrr / total,
         "avg_scaled_margin": sum(scaled_margins) / len(scaled_margins) if scaled_margins else 0.0,
         "load_s": load_s,
+        "downloaded": downloaded,
         "doc_s": doc_s,
         "query_ms": query_ms,
         "misses": misses,
@@ -221,11 +256,13 @@ def main():
         try:
             res = evaluate_model(spec, project_docs, local_only=args.local_only)
             results.append(res)
+            source_label = "downloaded" if res["downloaded"] else "cache"
             print(
                 f"Top-1: {res['top1']}/{res['total']} ({res['top1']/res['total']:.1%}) | "
                 f"Top-2: {res['top2']}/{res['total']} ({res['top2']/res['total']:.1%}) | "
                 f"MRR: {res['mrr']:.3f} | Scaled Margin: {res['avg_scaled_margin']:+.3f} | "
-                f"Dim: {res['dim']} | Load: {res['load_s']:.2f}s | Query: {res['query_ms']:.1f}ms"
+                f"Dim: {res['dim']} | Load: {res['load_s']:.2f}s ({source_label}) | "
+                f"Query: {res['query_ms']:.1f}ms"
             )
             for idx, prompt, expected, top3 in res["misses"]:
                 top3_str = ", ".join(f"{n} ({s:.3f})" for n, s in top3)
@@ -271,12 +308,6 @@ def main():
             [r["name"] for r in results],
             results_by_name,
             margins_to_test,
-        )
-
-    if not args.local_only:
-        print(
-            "\nNote: Run a second time with `--local-only` for accurate Load timings, "
-            "since the first run may include downloading models from Hugging Face."
         )
 
 
